@@ -188,6 +188,9 @@ func readRows(ctx context.Context, rec *recognizer.Recognizer, rows rowWalker) (
 		at          int
 	}
 	preset := map[string][]recognizer.Found{}
+	// The lines already read, in an earlier batch: their passages are in
+	// preset under their value. Up to maxCached, as in processCSV.
+	known := map[string]bool{}
 	var batch []line
 	var paragraphs []string
 	size := 0
@@ -242,6 +245,12 @@ func readRows(ctx context.Context, rec *recognizer.Recognizer, rows rowWalker) (
 			prefix := ""
 			if j < len(labels) && strings.TrimSpace(labels[j]) != "" {
 				prefix = strings.TrimSpace(labels[j]) + " : "
+			}
+			if known[prefix+v] {
+				continue
+			}
+			if len(known) < maxCached {
+				known[prefix+v] = true
 			}
 			batch = append(batch, line{text: prefix + v, value: v, at: len(prefix)})
 			paragraphs = append(paragraphs, prefix+v)
@@ -359,13 +368,17 @@ func redetected(walker docprocessor.Walker, report *docprocessor.Report) []eleme
 // were found that go-anon cannot rewrite: a spreadsheet's sheet names or
 // formulas, for instance. The labels never carry content.
 func regions(leaks []docprocessor.RegionLeak) string {
+	const shown = 5
 	var names []string
 	seen := map[string]bool{}
 	for _, l := range leaks {
-		if !seen[l.Region] {
+		if l.Region != "" && !seen[l.Region] {
 			seen[l.Region] = true
 			names = append(names, l.Region)
 		}
+	}
+	if len(names) > shown {
+		return strings.Join(names[:shown], ", ") + fmt.Sprintf(" et %d autre(s)", len(names)-shown)
 	}
 	return strings.Join(names, ", ")
 }
