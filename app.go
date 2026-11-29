@@ -28,9 +28,9 @@ import (
 // memory. It is erased at its first download, or when it expires.
 const keep = 15 * time.Minute
 
-// tempPrefix names the directories a Word or ODT document is processed
-// in, for the time of its processing: go-anon's DOCX and ODT readers only
-// read files. A CSV file stays in secret memory.
+// tempPrefix names the directories a document other than a CSV file is
+// processed in, for the time of its processing: go-anon's DOCX, ODT, PDF
+// and XLSX readers only read files. A CSV file stays in secret memory.
 const tempPrefix = "caviardage-"
 
 // maxField bounds a form field other than the document: the terms to
@@ -181,7 +181,7 @@ func (a *app) redact(w http.ResponseWriter, r *http.Request) {
 		}
 		filename, ext = part.FileName(), strings.ToLower(filepath.Ext(part.FileName()))
 		if _, ok := walkers[ext]; !ok && !isCSV(ext) {
-			httpError(w, http.StatusBadRequest, "format non pris en charge : Word (.docx), OpenDocument (.odt) ou CSV (.csv, .tsv)")
+			httpError(w, http.StatusBadRequest, errFormat)
 			return
 		}
 		if _, err := io.Copy(doc, part); errors.Is(err, errSecretFull) {
@@ -274,7 +274,7 @@ func (a *app) redact(w http.ResponseWriter, r *http.Request) {
 	json.NewEncoder(w).Encode(res)
 }
 
-// redactFile redacts a Word or ODT document through files, which
+// redactFile redacts a document other than a CSV file through files, which
 // go-anon's readers need: they exist in /dev/shm for the time of the
 // processing only, then are overwritten with zeros.
 func (a *app) redactFile(ctx context.Context, m *indecis.Model, doc, out *secret, ext string, set settings) (*response, error) {

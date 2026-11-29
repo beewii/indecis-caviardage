@@ -1,6 +1,6 @@
 # indecis-caviardage
 
-Un démonstrateur de caviardage de données personnelles : on dépose un document Word ou OpenDocument, ou un fichier CSV, il en masque les données personnelles et liste ce qu'il a masqué. Tout tourne sur la machine, sur le processeur, en Go pur : le document n'est envoyé nulle part et n'est pas conservé.
+Un démonstrateur de caviardage de données personnelles : on dépose un document Word, OpenDocument ou PDF, un classeur Excel ou un fichier CSV, il en masque les données personnelles et liste ce qu'il a masqué. Tout tourne sur la machine, sur le processeur, en Go pur : le document n'est envoyé nulle part et n'est pas conservé.
 
 La version tout navigateur est en ligne : https://beewii.github.io/indecis-caviardage/
 
@@ -16,7 +16,7 @@ make run MODEL=model
 ## Ce que le serveur garde, et combien de temps
 
 - Le document reçu attend son traitement, et le document produit son téléchargement, en **mémoire secrète** (`memfd_secret`, Linux 5.14 et plus) : des pages retirées de la projection du noyau, qu'aucun autre processus ne peut lire, root compris (ni `/proc/<pid>/mem`, ni ptrace), qui ne vont jamais en swap et restent hors des core dumps. Le formulaire est lu au fil de l'envoi et le document copié directement en mémoire secrète : il ne passe pas par le répertoire temporaire du système, où le traitement standard des formulaires en Go l'écrirait au-delà de 32 Mo.
-- Un CSV est lu et écrit en mémoire secrète. Les lecteurs Word et ODT de go-anon ne lisant que des fichiers, un document Word ou ODT est copié pendant son traitement seulement dans un dossier de `/dev/shm` (en mémoire, jamais sur disque quand ce répertoire existe) ; ses fichiers sont ensuite remplis de zéros puis supprimés, et le dossier l'est aussi au démarrage si un arrêt brutal l'avait laissé.
+- Un CSV est lu et écrit en mémoire secrète. Les lecteurs Word, ODT, PDF et Excel de go-anon ne lisant que des fichiers, un tel document est copié pendant son traitement seulement dans un dossier de `/dev/shm` (en mémoire, jamais sur disque quand ce répertoire existe) ; ses fichiers sont ensuite remplis de zéros puis supprimés, et le dossier l'est aussi au démarrage si un arrêt brutal l'avait laissé.
 - Le document produit attend son téléchargement au plus 15 minutes. Il est effacé dès le premier téléchargement, ou à son expiration (purge chaque minute) : sa mémoire est remplie de zéros, puis rendue.
 - Pendant son traitement, le texte d'un document passe aussi dans la mémoire de Go, qui ne peut pas être secrète. Le processus se déclare donc non inspectable (`PR_SET_DUMPABLE=0`) : pas de core dump, et ni ptrace ni `/proc/<pid>/mem` pour les autres processus du même utilisateur ; root, lui, y garde accès.
 - Ce que la mémoire secrète ne couvre pas : le processus lui-même s'il est compromis, et l'hyperviseur d'une machine virtuelle, qui lit la mémoire de l'invité.
@@ -30,7 +30,7 @@ make run    # http://127.0.0.1:8071
 
 Le serveur refuse de démarrer sans mémoire secrète. Elle se décompte de la limite de mémoire verrouillée (`RLIMIT_MEMLOCK`), souvent de 8 Mo seulement : à relever en production, à hauteur des documents en attente et en cours, chacun avec son résultat (un CSV produit fait environ 1,5 fois l'original). Par exemple, pour `-max-size` de 200 Mo, 2 instances et une file de 8 : `LimitMEMLOCK=5G` dans l'unité systemd, ou `--ulimit memlock=5368709120` pour un conteneur. Le serveur avertit au démarrage si la limite ne tient pas un document de `-max-size`, et répond 503 à un document qui la dépasserait.
 
-1. Déposer un fichier `.docx`, `.odt`, `.csv` ou `.tsv`.
+1. Déposer un fichier `.docx`, `.odt`, `.pdf`, `.xlsx`, `.csv` ou `.tsv`.
 2. Régler la **prudence** : plus elle est haute, moins il reste de données lisibles, et plus il y a de masques superflus. À 5, environ 2 % des passages personnels restaient exposés dans nos tests en prose ; à 6, environ 1 %.
 3. Choisir entre le **caviardage** (██████, irréversible) et la **pseudonymisation** (⟦PERSON_1⟧ : une même personne garde le même pseudonyme dans tout le document).
 4. Au besoin, donner des **termes à garder lisibles** (noms d'outils, de services, de produits) ou des types de passages à ne plus masquer : voir plus bas.
@@ -75,7 +75,8 @@ Sur un portable (Core Ultra 7 265U, modèle int8), dix pages A4 de comptes rendu
 - Le modèle masque large plutôt que de laisser fuir : des titres ou des mots courants sont parfois masqués. Un contrôle humain reste nécessaire avant toute diffusion.
 - La catégorie sensible d'un passage est indicative : le masquage est fiable, la catégorisation beaucoup moins.
 - go-anon réunit les lignes d'un même paragraphe séparées par des sauts de ligne simples : « Chalon-sur-Saône » et « Date » à la ligne suivante deviennent « Chalon-sur-SaôneDate ». Les paragraphes distincts ne sont pas concernés.
-- Pas de PDF dans ce démonstrateur, bien que go-anon les traite.
+- PDF : seul le texte du PDF est réécrit, dans la police Helvetica ; il peut déborder ou se resserrer. Les caractères absents de cette police deviennent « ? », les blocs du caviardage des dièses (######) et les crochets des pseudonymes des crochets droits. Une page scannée, sans couche texte, n'est pas traitée (pas d'OCR dans ce démonstrateur) : elle est signalée.
+- Excel : chaque cellule est lue comme dans un CSV, sous l'en-tête de sa colonne, qui reste lisible. L'en-tête est reconnu sur les deux premières lignes d'une feuille : une feuille d'une seule ligne n'en a pas, et sa ligne est lue comme des données. Le classeur est lu sur un seul cœur, sans barre de progression. Un nombre masqué devient du texte. Les formules restent, et un tableur qui les recalcule repart des cellules masquées. Ce qui ne peut pas être réécrit sans abîmer le classeur (noms des feuilles, en-têtes et pieds de page, texte des formules, en-têtes des tableaux, valeurs en cache des graphiques et des tableaux croisés) est vérifié, et ce qui y reste lisible est signalé. Lus seuls, des intitulés courts y sont souvent signalés à tort (« Feuil1 », « Page ») : le signalement est à vérifier, pas une fuite certaine. Les commentaires sont vidés.
 
 ## Fichiers CSV
 

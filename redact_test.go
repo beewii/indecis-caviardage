@@ -3,6 +3,8 @@ package main
 import (
 	"strings"
 	"testing"
+
+	"github.com/bornholm/go-anon/pkg/docprocessor"
 )
 
 // A short passage is counted where go-anon replaced it, not wherever its
@@ -48,6 +50,26 @@ func TestAround(t *testing.T) {
 	} {
 		if got := around(c.s, c.before); got != c.want {
 			t.Errorf("around(%q, %v) = %q, want %q", c.s, c.before, got, c.want)
+		}
+	}
+}
+
+func TestRegions(t *testing.T) {
+	leak := func(r string) docprocessor.RegionLeak { return docprocessor.RegionLeak{Region: r} }
+	cases := []struct {
+		leaks []docprocessor.RegionLeak
+		want  string
+	}{
+		{nil, ""},
+		{[]docprocessor.RegionLeak{leak("")}, ""},
+		{[]docprocessor.RegionLeak{leak("noms des feuilles"), leak("feuille 1 : texte des formules"), leak("noms des feuilles")},
+			"noms des feuilles, feuille 1 : texte des formules"},
+		{[]docprocessor.RegionLeak{leak("a"), leak("b"), leak("c"), leak("d"), leak("e"), leak("f"), leak("g")},
+			"a, b, c, d, e et 2 autre(s)"},
+	}
+	for _, c := range cases {
+		if got := regions(c.leaks); got != c.want {
+			t.Errorf("regions(%v) = %q, want %q", c.leaks, got, c.want)
 		}
 	}
 }

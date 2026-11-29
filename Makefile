@@ -1,4 +1,4 @@
-# Caviardage de données personnelles dans des documents Word, ODT et CSV, avec indecis et go-anon.
+# Caviardage de données personnelles dans des documents Word, ODT, PDF, Excel et CSV, avec indecis et go-anon.
 #
 #   make run     compile et démarre sur http://127.0.0.1:8071
 #   make wasm    produit dans dist/ la version tout navigateur, en fichiers statiques
@@ -31,7 +31,7 @@ wasm:
 	GOOS=js GOARCH=wasm CGO_ENABLED=0 go build -o $(DIST)/caviardage.wasm .
 	GOEXPERIMENT= GOOS=js GOARCH=wasm CGO_ENABLED=0 go build -o $(DIST)/caviardage-nosimd.wasm .
 	cp "$$(go env GOROOT)/lib/wasm/wasm_exec.js" wasm/worker.js wasm/memfs.js $(DIST)/
-	mkdir -p $(DIST)/demo && cp demo/compte-rendu.docx demo/compte-rendu.odt demo/clients.csv $(DIST)/demo/
+	mkdir -p $(DIST)/demo && cp demo/compte-rendu.docx demo/compte-rendu.odt demo/compte-rendu.pdf demo/clients.csv demo/clients.xlsx $(DIST)/demo/
 	sed -e 's/<meta name="mode" content="server">/<meta name="mode" content="local">/' \
 	  -e "s/new Worker(\"worker.js\")/new Worker(\"worker.js?v=$$(cd $(DIST) && cat *.wasm *.js | sha256sum | cut -c1-16)\")/" \
 	  web/index.html > $(DIST)/index.html

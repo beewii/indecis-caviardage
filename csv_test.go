@@ -3,11 +3,13 @@
 package main
 
 import (
+	"archive/zip"
 	"bytes"
 	"context"
 	"encoding/csv"
 	"encoding/json"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -249,4 +251,208 @@ func TestProcessTrim(t *testing.T) {
 			t.Errorf("%q, left readable by the trim, reported again", e.Text)
 		}
 	}
+}
+
+// zipPart returns a part of a ZIP archive, "" if it is missing.
+func zipPart(t *testing.T, path, name string) string {
+	t.Helper()
+	zr, err := zip.OpenReader(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer zr.Close()
+	for _, f := range zr.File {
+		if f.Name == name {
+			rc, err := f.Open()
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer rc.Close()
+			b, err := io.ReadAll(rc)
+			if err != nil {
+				t.Fatal(err)
+			}
+			return string(b)
+		}
+	}
+	return ""
+}
+
+// A spreadsheet is read as a CSV file: each cell under its column's
+// header, which stays readable.
+func TestProcessXLSX(t *testing.T) {
+	m := loadModel(t)
+	for _, strategy := range []anonymizer.Strategy{anonymizer.Redact, anonymizer.TagReplace} {
+		out := filepath.Join(t.TempDir(), "out.xlsx")
+		res, err := process(context.Background(), m, walkers[".xlsx"], "demo/clients.xlsx", out, settings{bias: 5, strategy: strategy})
+		if err != nil {
+			t.Fatal(err)
+		}
+		sst := zipPart(t, out, "xl/sharedStrings.xml")
+		for _, leak := range []string{"ROBERT", "Jules", "jules.robert98@exemple.fr", "06 67 70 93 58", "MARTINEZ", "Paul"} {
+			if strings.Contains(sst, ">"+leak+"<") {
+				t.Errorf("%v: %q left in the output", strategy, leak)
+			}
+		}
+		for _, header := range []string{"nom", "prénom", "courriel", "téléphone", "ville"} {
+			if !strings.Contains(sst, ">"+header+"<") {
+				t.Errorf("%v: header %q masked", strategy, header)
+			}
+		}
+		if len(res.Elements) == 0 {
+			t.Errorf("%v: no element listed", strategy)
+		}
+		t.Logf("%v: %d elements, warnings %q", strategy, len(res.Elements), res.Warnings)
+	}
+}
+
+// A PDF's text is rewritten; in redaction mode, the placeholders become
+// blocks, which the PDF writes as #.
+func TestProcessPDF(t *testing.T) {
+	m := loadModel(t)
+	for _, strategy := range []anonymizer.Strategy{anonymizer.Redact, anonymizer.TagReplace} {
+		out := filepath.Join(t.TempDir(), "out.pdf")
+		res, err := process(context.Background(), m, walkers[".pdf"], "demo/compte-rendu.pdf", out, settings{bias: 5, strategy: strategy})
+		if err != nil {
+			t.Fatal(err)
+		}
+		w, err := walkers[".pdf"](out)
+		if err != nil {
+			t.Fatal(err)
+		}
+		text, err := walkText(w)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, leak := range []string{"Nadia Ferrand", "Julien Morel", "Claire Dubreuil"} {
+			if strings.Contains(text, leak) {
+				t.Errorf("%v: %q left in the output", strategy, leak)
+			}
+		}
+		marker := "######"
+		if strategy == anonymizer.TagReplace {
+			marker = "[PERSON_"
+		}
+		if !strings.Contains(text, marker) || strings.Contains(text, "⟦") {
+			t.Errorf("%v: %q missing from the output:\n%s", strategy, marker, text)
+		}
+		if len(res.Elements) == 0 {
+			t.Errorf("%v: no element listed", strategy)
+		}
+		t.Logf("%v: %d elements, warnings %q", strategy, len(res.Elements), res.Warnings)
+	}
+}
+
+// walkText returns the text of a walker's segments, one per line.
+func walkText(w docprocessor.Walker) (string, error) {
+	var b strings.Builder
+	err := w.Walk(func(seg docprocessor.Segment) error {
+		b.WriteString(seg.Text + "\n")
+		return nil
+	})
+	return b.String(), err
+}
+
+// writeXLSX writes a workbook whose sheets hold the given rows, every
+// text as a shared string: a text in several cells or sheets is one
+// string, as Excel writes it.
+func writeXLSX(t *testing.T, sheets ...[][]string) string {
+	t.Helper()
+	var sst []string
+	index := map[string]int{}
+	parts := map[string]string{
+		"[Content_Types].xml": `<?xml version="1.0" encoding="UTF-8"?><Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"/>`,
+		"_rels/.rels": `<?xml version="1.0"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">` +
+			`<Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="xl/workbook.xml"/></Relationships>`,
+	}
+	const ns = `xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"`
+	var wb, rels strings.Builder
+	for i, rows := range sheets {
+		fmt.Fprintf(&wb, `<sheet name="F%d" sheetId="%d" r:id="rId%d"/>`, i+1, i+1, i+1)
+		fmt.Fprintf(&rels, `<Relationship Id="rId%d" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" Target="worksheets/sheet%d.xml"/>`, i+1, i+1)
+		var data strings.Builder
+		for r, row := range rows {
+			fmt.Fprintf(&data, `<row r="%d">`, r+1)
+			for c, v := range row {
+				k, ok := index[v]
+				if !ok {
+					k = len(sst)
+					index[v] = k
+					sst = append(sst, v)
+				}
+				fmt.Fprintf(&data, `<c r="%c%d" t="s"><v>%d</v></c>`, 'A'+c, r+1, k)
+			}
+			data.WriteString(`</row>`)
+		}
+		parts[fmt.Sprintf("xl/worksheets/sheet%d.xml", i+1)] = `<?xml version="1.0"?><worksheet ` + ns + `><sheetData>` + data.String() + `</sheetData></worksheet>`
+	}
+	fmt.Fprintf(&rels, `<Relationship Id="rId%d" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/sharedStrings" Target="sharedStrings.xml"/>`, len(sheets)+1)
+	parts["xl/workbook.xml"] = `<?xml version="1.0"?><workbook ` + ns + `><sheets>` + wb.String() + `</sheets></workbook>`
+	parts["xl/_rels/workbook.xml.rels"] = `<?xml version="1.0"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">` + rels.String() + `</Relationships>`
+	var strs strings.Builder
+	for _, v := range sst {
+		strs.WriteString("<si><t>" + v + "</t></si>")
+	}
+	parts["xl/sharedStrings.xml"] = `<?xml version="1.0"?><sst ` + ns + `>` + strs.String() + `</sst>`
+
+	path := filepath.Join(t.TempDir(), "in.xlsx")
+	f, err := os.Create(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	zw := zip.NewWriter(f)
+	for name, data := range parts {
+		w, err := zw.Create(name)
+		if err != nil {
+			t.Fatal(err)
+		}
+		io.WriteString(w, data)
+	}
+	if err := zw.Close(); err != nil {
+		t.Fatal(err)
+	}
+	f.Close()
+	return path
+}
+
+// The branches of readRows: a sheet with a header, one without, a text
+// shared across sheets, a column of e-mail addresses.
+func TestProcessXLSXSheets(t *testing.T) {
+	m := loadModel(t)
+	in := writeXLSX(t,
+		[][]string{
+			{"nom", "prénom", "courriel", "ville"},
+			{"DUPONT", "Jean", "jean.dupont@exemple.fr", "Lyon"},
+			{"MARTIN", "Sophie", "sophie.martin@exemple.fr", "Marseille"},
+		},
+		// A sheet of one row, between two others: read as data, not
+		// under the first sheet's headers.
+		[][]string{
+			{"Dossier suivi par Claire Dubreuil, Toulouse."},
+		},
+		[][]string{
+			{"Entretien avec Jean Dupont, à Lyon, le 3 mars."},
+			{"Rappeler Sophie Martin au sujet de son arrêt maladie."},
+		},
+	)
+	out := filepath.Join(t.TempDir(), "out.xlsx")
+	res, err := process(context.Background(), m, walkers[".xlsx"], in, out, settings{bias: 5, strategy: anonymizer.Redact})
+	if err != nil {
+		t.Fatal(err)
+	}
+	sst := zipPart(t, out, "xl/sharedStrings.xml")
+	for _, leak := range []string{"DUPONT", "Jean", "jean.dupont@exemple.fr", "Lyon", "MARTIN", "Sophie", "Marseille", "Dupont", "Sophie Martin", "Dubreuil", "Toulouse"} {
+		if strings.Contains(sst, leak) {
+			t.Errorf("%q left in the output: %s", leak, sst)
+		}
+	}
+	for _, header := range []string{"nom", "prénom", "courriel", "ville"} {
+		if !strings.Contains(sst, "<t>"+header+"</t>") {
+			t.Errorf("header %q masked: %s", header, sst)
+		}
+	}
+	if len(res.Elements) == 0 {
+		t.Error("no element listed")
+	}
+	t.Logf("%d elements, warnings %q\n%s", len(res.Elements), res.Warnings, sst)
 }

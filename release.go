@@ -312,6 +312,10 @@ type releasing struct {
 	// onFound receives what is masked in each text, as the recognizer's
 	// OnFound.
 	onFound func(text string, found []recognizer.Found)
+	// preset holds the passages found beforehand in the texts of a
+	// spreadsheet, each read in its row (readRows); other texts, such as
+	// the verification passes', are read by rec.
+	preset map[string][]recognizer.Found
 }
 
 func newReleasing(rec *recognizer.Recognizer, set settings) *releasing {
@@ -323,7 +327,12 @@ func newReleasing(rec *recognizer.Recognizer, set settings) *releasing {
 // Recognize implements anonymizer.Recognizer.
 func (r *releasing) Recognize(ctx context.Context, text string) ([]ner.Entity, error) {
 	r.found = nil
-	if _, err := r.rec.Recognize(ctx, text); err != nil {
+	if found, ok := r.preset[text]; ok {
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
+		r.found = append([]recognizer.Found(nil), found...)
+	} else if _, err := r.rec.Recognize(ctx, text); err != nil {
 		return nil, err
 	}
 	grown := false

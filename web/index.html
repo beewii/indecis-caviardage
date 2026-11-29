@@ -126,12 +126,12 @@
       <h2>1. Document</h2>
       <label class="drop" id="drop">
         <strong id="fname">Déposer un document ici</strong>
-        <span id="fhint">ou cliquer pour choisir un fichier Word (.docx), OpenDocument (.odt) ou CSV (.csv, .tsv)</span>
-        <input type="file" id="file" accept=".docx,.odt,.csv,.tsv">
+        <span id="fhint">ou cliquer pour choisir un fichier Word (.docx), OpenDocument (.odt), PDF (.pdf), Excel (.xlsx) ou CSV (.csv, .tsv)</span>
+        <input type="file" id="file" accept=".docx,.odt,.pdf,.xlsx,.csv,.tsv">
       </label>
       <p class="note">Pour essayer : un compte rendu d'entretien fictif, à télécharger puis déposer ci-dessus,
-        en <a href="demo/compte-rendu.docx" download>Word</a> ou en <a href="demo/compte-rendu.odt" download>OpenDocument</a> ;
-        ou un fichier de <a href="demo/clients.csv" download>clients fictifs</a> en CSV.</p>
+        en <a href="demo/compte-rendu.docx" download>Word</a>, en <a href="demo/compte-rendu.odt" download>OpenDocument</a> ou en <a href="demo/compte-rendu.pdf" download>PDF</a> ;
+        ou un fichier de clients fictifs, en <a href="demo/clients.csv" download>CSV</a> ou en <a href="demo/clients.xlsx" download>Excel</a>.</p>
       <p class="note">Un CSV est lu ligne à ligne, sans limite de taille pratique, mais le modèle lit chaque cellule : comptez une centaine de ko par seconde avec le serveur, dix fois moins dans le navigateur.</p>
     </section>
     <button id="go" disabled>Caviarder</button>
@@ -288,9 +288,9 @@ function keptParts(text, readable) {
 
 function choose(f) {
   if (!f) return;
-  if (!/\.(docx|odt|csv|tsv)$/i.test(f.name)) {
+  if (!/\.(docx|odt|pdf|xlsx|csv|tsv)$/i.test(f.name)) {
     $("fname").textContent = "Format non pris en charge";
-    $("fhint").textContent = "Word (.docx), OpenDocument (.odt) ou CSV (.csv, .tsv)";
+    $("fhint").textContent = "Word (.docx), OpenDocument (.odt), PDF (.pdf), Excel (.xlsx) ou CSV (.csv, .tsv)";
     file = null; $("go").disabled = true;
     return;
   }
