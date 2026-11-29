@@ -189,7 +189,11 @@ func readRows(ctx context.Context, rec *recognizer.Recognizer, rows rowWalker) (
 	}
 	preset := map[string][]recognizer.Found{}
 	// The lines already read, in an earlier batch: their passages are in
-	// preset under their value. Up to maxCached, as in processCSV.
+	// preset under their value. known holds up to maxCached lines, as
+	// processCSV's cache; preset holds one entry per distinct value, which
+	// the walker already holds in memory, and is not bounded. A value read
+	// under several headers gets the passages of all, as a shared string
+	// stands for all its cells.
 	known := map[string]bool{}
 	var batch []line
 	var paragraphs []string
