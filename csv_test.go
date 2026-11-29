@@ -352,3 +352,99 @@ func walkText(w docprocessor.Walker) (string, error) {
 	})
 	return b.String(), err
 }
+
+// writeXLSX writes a workbook whose sheets hold the given rows, every
+// text as a shared string: a text in several cells or sheets is one
+// string, as Excel writes it.
+func writeXLSX(t *testing.T, sheets ...[][]string) string {
+	t.Helper()
+	var sst []string
+	index := map[string]int{}
+	parts := map[string]string{
+		"[Content_Types].xml": `<?xml version="1.0" encoding="UTF-8"?><Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"/>`,
+		"_rels/.rels": `<?xml version="1.0"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">` +
+			`<Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="xl/workbook.xml"/></Relationships>`,
+	}
+	const ns = `xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"`
+	var wb, rels strings.Builder
+	for i, rows := range sheets {
+		fmt.Fprintf(&wb, `<sheet name="F%d" sheetId="%d" r:id="rId%d"/>`, i+1, i+1, i+1)
+		fmt.Fprintf(&rels, `<Relationship Id="rId%d" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" Target="worksheets/sheet%d.xml"/>`, i+1, i+1)
+		var data strings.Builder
+		for r, row := range rows {
+			fmt.Fprintf(&data, `<row r="%d">`, r+1)
+			for c, v := range row {
+				k, ok := index[v]
+				if !ok {
+					k = len(sst)
+					index[v] = k
+					sst = append(sst, v)
+				}
+				fmt.Fprintf(&data, `<c r="%c%d" t="s"><v>%d</v></c>`, 'A'+c, r+1, k)
+			}
+			data.WriteString(`</row>`)
+		}
+		parts[fmt.Sprintf("xl/worksheets/sheet%d.xml", i+1)] = `<?xml version="1.0"?><worksheet ` + ns + `><sheetData>` + data.String() + `</sheetData></worksheet>`
+	}
+	fmt.Fprintf(&rels, `<Relationship Id="rId%d" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/sharedStrings" Target="sharedStrings.xml"/>`, len(sheets)+1)
+	parts["xl/workbook.xml"] = `<?xml version="1.0"?><workbook ` + ns + `><sheets>` + wb.String() + `</sheets></workbook>`
+	parts["xl/_rels/workbook.xml.rels"] = `<?xml version="1.0"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">` + rels.String() + `</Relationships>`
+	var strs strings.Builder
+	for _, v := range sst {
+		strs.WriteString("<si><t>" + v + "</t></si>")
+	}
+	parts["xl/sharedStrings.xml"] = `<?xml version="1.0"?><sst ` + ns + `>` + strs.String() + `</sst>`
+
+	path := filepath.Join(t.TempDir(), "in.xlsx")
+	f, err := os.Create(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	zw := zip.NewWriter(f)
+	for name, data := range parts {
+		w, err := zw.Create(name)
+		if err != nil {
+			t.Fatal(err)
+		}
+		io.WriteString(w, data)
+	}
+	if err := zw.Close(); err != nil {
+		t.Fatal(err)
+	}
+	f.Close()
+	return path
+}
+
+// The branches of readRows: a sheet with a header, one without, a text
+// shared across sheets, a column of e-mail addresses.
+func TestProcessXLSXSheets(t *testing.T) {
+	m := loadModel(t)
+	in := writeXLSX(t,
+		[][]string{
+			{"nom", "prénom", "courriel", "ville"},
+			{"DUPONT", "Jean", "jean.dupont@exemple.fr", "Lyon"},
+			{"MARTIN", "Sophie", "sophie.martin@exemple.fr", "Marseille"},
+		},
+		[][]string{
+			{"Entretien avec Jean Dupont, à Lyon, le 3 mars."},
+			{"Rappeler Sophie Martin au sujet de son arrêt maladie."},
+		},
+	)
+	out := filepath.Join(t.TempDir(), "out.xlsx")
+	res, err := process(context.Background(), m, walkers[".xlsx"], in, out, settings{bias: 5, strategy: anonymizer.Redact})
+	if err != nil {
+		t.Fatal(err)
+	}
+	sst := zipPart(t, out, "xl/sharedStrings.xml")
+	for _, leak := range []string{"DUPONT", "Jean", "jean.dupont@exemple.fr", "Lyon", "MARTIN", "Sophie", "Marseille", "Dupont", "Sophie Martin"} {
+		if strings.Contains(sst, leak) {
+			t.Errorf("%q left in the output: %s", leak, sst)
+		}
+	}
+	for _, header := range []string{"nom", "prénom", "courriel", "ville"} {
+		if !strings.Contains(sst, "<t>"+header+"</t>") {
+			t.Errorf("header %q masked: %s", header, sst)
+		}
+	}
+	t.Logf("%d elements, warnings %q\n%s", len(res.Elements), res.Warnings, sst)
+}
