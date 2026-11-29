@@ -1,9 +1,10 @@
 package main
 
 import (
-	"github.com/bornholm/go-anon/pkg/docprocessor"
 	"strings"
 	"testing"
+
+	"github.com/bornholm/go-anon/pkg/docprocessor"
 )
 
 // A short passage is counted where go-anon replaced it, not wherever its
