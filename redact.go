@@ -9,9 +9,12 @@ import (
 	"unicode/utf8"
 
 	"github.com/bornholm/go-anon/pkg/anonymizer"
+	pkgcsv "github.com/bornholm/go-anon/pkg/csv"
 	"github.com/bornholm/go-anon/pkg/docprocessor"
 	pkgdocx "github.com/bornholm/go-anon/pkg/docx"
 	pkgodt "github.com/bornholm/go-anon/pkg/odt"
+	pkgpdf "github.com/bornholm/go-anon/pkg/pdf"
+	pkgxlsx "github.com/bornholm/go-anon/pkg/xlsx"
 	"github.com/bornholm/indecis"
 	"github.com/bornholm/indecis-ner/recognizer"
 )
@@ -19,7 +22,12 @@ import (
 var walkers = map[string]func(string) (docprocessor.Walker, error){
 	".docx": pkgdocx.NewWalkerFromFile,
 	".odt":  pkgodt.NewWalkerFromFile,
+	".pdf":  pkgpdf.NewWalkerFromFile,
+	".xlsx": pkgxlsx.NewWalkerFromFile,
 }
+
+// errFormat is the error for a file of another format.
+const errFormat = "format non pris en charge : Word (.docx), OpenDocument (.odt), PDF (.pdf), Excel (.xlsx) ou CSV (.csv, .tsv)"
 
 // element is a passage redacted, as the page lists it.
 type element struct {
@@ -78,21 +86,13 @@ func process(ctx context.Context, m *indecis.Model, open func(string) (docproces
 	if err != nil {
 		return nil, err
 	}
-	// The original text of each paragraph, in document order: the model
-	// reads them as one document, and they give each element its count
-	// and context.
-	var paragraphs []string
-	seen := map[string]bool{}
-	if err := walker.Walk(func(seg docprocessor.Segment) error {
-		if !seen[seg.Text] && strings.TrimSpace(seg.Text) != "" {
-			seen[seg.Text] = true
-			paragraphs = append(paragraphs, seg.Text)
+	if rows, ok := walker.(rowWalker); ok {
+		// A spreadsheet: the model reads each cell in its row, under its
+		// column's header, as in a CSV file.
+		if releasing.preset, err = readRows(ctx, rec, rows); err != nil {
+			return nil, err
 		}
-		return nil
-	}); err != nil {
-		return nil, err
-	}
-	if err := read(ctx, rec, paragraphs); err != nil {
+	} else if err := readParagraphs(ctx, rec, walker); err != nil {
 		return nil, err
 	}
 	session, report, err := proc.ProcessWithReport(ctx, walker, anonymizer.WithVerification())
@@ -115,7 +115,7 @@ func process(ctx context.Context, m *indecis.Model, open func(string) (docproces
 		res.Warnings = append(res.Warnings, fmt.Sprintf("La vérification a relevé %d passage(s) restés en clair, listés ci-dessous : intitulés sans risque, ou oublis à masquer à la main.", n))
 	}
 	if n := len(report.RegionLeaks); n > 0 {
-		res.Warnings = append(res.Warnings, fmt.Sprintf("%d élément(s) dans du contenu non modifiable (images, champs), restés lisibles", n))
+		res.Warnings = append(res.Warnings, fmt.Sprintf("%d passage(s) à vérifier dans du contenu que l'outil ne réécrit pas (%s) : intitulés sans risque, ou données à masquer à la main", n, regions(report.RegionLeaks)))
 	}
 	if set.strategy == anonymizer.Redact {
 		err := walker.Walk(func(seg docprocessor.Segment) error {
@@ -146,6 +146,169 @@ func process(ctx context.Context, m *indecis.Model, open func(string) (docproces
 		res.Warnings = append(res.Warnings, fmt.Sprintf("%d élément(s) encore lisible(s) dans le document produit", len(visual)))
 	}
 	return res, nil
+}
+
+// readParagraphs has rec read the original text of each paragraph, in
+// document order, as one document.
+func readParagraphs(ctx context.Context, rec *recognizer.Recognizer, walker docprocessor.Walker) error {
+	var paragraphs []string
+	seen := map[string]bool{}
+	if err := walker.Walk(func(seg docprocessor.Segment) error {
+		if !seen[seg.Text] && strings.TrimSpace(seg.Text) != "" {
+			seen[seg.Text] = true
+			paragraphs = append(paragraphs, seg.Text)
+		}
+		return nil
+	}); err != nil {
+		return err
+	}
+	return read(ctx, rec, paragraphs)
+}
+
+// rowWalker is a walker whose text sits in tables: go-anon's XLSX walker,
+// which gives each sheet's rows, each text at its column's index.
+type rowWalker interface {
+	Rows(func(sheet int, cells []string) error) error
+}
+
+// readRows has rec read a spreadsheet as processCSV reads a CSV file: each
+// cell as a line « column : value », the first row of a sheet naming the
+// columns when it looks like a header, a batch of rows at a time. It
+// returns, for each cell's text, the passages found in it: go-anon gives
+// the anonymizer each text alone, once, a shared string standing for
+// every cell that holds it. A text found in several cells gets the
+// passages of all, a header cell none.
+func readRows(ctx context.Context, rec *recognizer.Recognizer, rows rowWalker) (map[string][]recognizer.Found, error) {
+	type line struct {
+		text, value string
+		at          int
+	}
+	preset := map[string][]recognizer.Found{}
+	var batch []line
+	var paragraphs []string
+	size := 0
+	var found []recognizer.Found
+	saved := rec.OnFound
+	rec.OnFound = func(_ string, f []recognizer.Found) { found = f }
+	defer func() { rec.OnFound = saved }()
+	flush := func() error {
+		if len(batch) == 0 {
+			return nil
+		}
+		if err := read(ctx, rec, paragraphs); err != nil {
+			return err
+		}
+		for _, l := range batch {
+			found = nil
+			if _, err := rec.Recognize(ctx, l.text); err != nil {
+				return err
+			}
+			// The passages of the line, cut to the value: the column
+			// name is only there for context.
+			for _, f := range found {
+				s, e := max(f.Start, l.at)-l.at, f.End-l.at
+				if s >= e || strings.TrimSpace(l.value[s:e]) == "" {
+					continue
+				}
+				f.Start, f.End, f.Text = s, e, l.value[s:e]
+				preset[l.value] = addFound(preset[l.value], f)
+			}
+			if _, ok := preset[l.value]; !ok {
+				preset[l.value] = nil
+			}
+		}
+		batch, paragraphs, size = batch[:0], paragraphs[:0], 0
+		return nil
+	}
+
+	var labels []string
+	var pending []string // a sheet's first row, until the second tells whether it is a header
+	current, rowsSeen := -1, 0
+	add := func(cells []string) error {
+		for j, v := range cells {
+			if strings.TrimSpace(v) == "" {
+				continue
+			}
+			// An e-mail address or a phone number in full: the model,
+			// which would mask it as well, does not read it.
+			if f, ok := identifier(v, 0); ok {
+				preset[v] = addFound(preset[v], f[0])
+				continue
+			}
+			prefix := ""
+			if j < len(labels) && strings.TrimSpace(labels[j]) != "" {
+				prefix = strings.TrimSpace(labels[j]) + " : "
+			}
+			batch = append(batch, line{text: prefix + v, value: v, at: len(prefix)})
+			paragraphs = append(paragraphs, prefix+v)
+			size += len(prefix) + len(v)
+		}
+		paragraphs = append(paragraphs, "") // a blank line between rows
+		if size >= csvParts*csvPartBytes {
+			return flush()
+		}
+		return nil
+	}
+	err := rows.Rows(func(sheet int, cells []string) error {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		if sheet != current {
+			if pending != nil {
+				if err := add(pending); err != nil {
+					return err
+				}
+			}
+			current, rowsSeen, labels, pending = sheet, 0, nil, nil
+		}
+		if strings.TrimSpace(strings.Join(cells, "")) == "" {
+			return nil
+		}
+		rowsSeen++
+		switch rowsSeen {
+		case 1:
+			pending = append([]string(nil), cells...)
+			return nil
+		case 2:
+			if pkgcsv.LooksLikeHeader(pending, cells) {
+				// The header stays readable, as in a CSV file, unless
+				// its text is masked in another cell.
+				labels = pending
+				for _, v := range labels {
+					if _, ok := preset[v]; !ok && strings.TrimSpace(v) != "" {
+						preset[v] = nil
+					}
+				}
+			} else if err := add(pending); err != nil {
+				return err
+			}
+			pending = nil
+		}
+		return add(cells)
+	})
+	if err != nil {
+		return nil, err
+	}
+	if pending != nil {
+		if err := add(pending); err != nil {
+			return nil, err
+		}
+	}
+	if err := flush(); err != nil {
+		return nil, err
+	}
+	return preset, nil
+}
+
+// addFound adds f to the passages of a text unless it overlaps one of
+// them: the anonymizer replaces passages that do not overlap.
+func addFound(list []recognizer.Found, f recognizer.Found) []recognizer.Found {
+	for _, g := range list {
+		if f.Start < g.End && g.Start < f.End {
+			return list
+		}
+	}
+	return append(list, f)
 }
 
 // redetected reads, in the pseudonymized document, the passages go-anon's
@@ -183,6 +346,21 @@ func redetected(walker docprocessor.Walker, report *docprocessor.Report) []eleme
 		add(joined, l.Start, l.End)
 	}
 	return out
+}
+
+// regions names, once each, the parts of the document where entities
+// were found that go-anon cannot rewrite: a spreadsheet's sheet names or
+// formulas, for instance. The labels never carry content.
+func regions(leaks []docprocessor.RegionLeak) string {
+	var names []string
+	seen := map[string]bool{}
+	for _, l := range leaks {
+		if !seen[l.Region] {
+			seen[l.Region] = true
+			names = append(names, l.Region)
+		}
+	}
+	return strings.Join(names, ", ")
 }
 
 // origin is what the model said of a passage it masked.

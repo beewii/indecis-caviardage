@@ -3,11 +3,13 @@
 package main
 
 import (
+	"archive/zip"
 	"bytes"
 	"context"
 	"encoding/csv"
 	"encoding/json"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -249,4 +251,104 @@ func TestProcessTrim(t *testing.T) {
 			t.Errorf("%q, left readable by the trim, reported again", e.Text)
 		}
 	}
+}
+
+// zipPart returns a part of a ZIP archive, "" if it is missing.
+func zipPart(t *testing.T, path, name string) string {
+	t.Helper()
+	zr, err := zip.OpenReader(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer zr.Close()
+	for _, f := range zr.File {
+		if f.Name == name {
+			rc, err := f.Open()
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer rc.Close()
+			b, err := io.ReadAll(rc)
+			if err != nil {
+				t.Fatal(err)
+			}
+			return string(b)
+		}
+	}
+	return ""
+}
+
+// A spreadsheet is read as a CSV file: each cell under its column's
+// header, which stays readable.
+func TestProcessXLSX(t *testing.T) {
+	m := loadModel(t)
+	for _, strategy := range []anonymizer.Strategy{anonymizer.Redact, anonymizer.TagReplace} {
+		out := filepath.Join(t.TempDir(), "out.xlsx")
+		res, err := process(context.Background(), m, walkers[".xlsx"], "demo/clients.xlsx", out, settings{bias: 5, strategy: strategy})
+		if err != nil {
+			t.Fatal(err)
+		}
+		sst := zipPart(t, out, "xl/sharedStrings.xml")
+		for _, leak := range []string{"ROBERT", "Jules", "jules.robert98@exemple.fr", "06 67 70 93 58", "MARTINEZ", "Paul"} {
+			if strings.Contains(sst, ">"+leak+"<") {
+				t.Errorf("%v: %q left in the output", strategy, leak)
+			}
+		}
+		for _, header := range []string{"nom", "prénom", "courriel", "téléphone", "ville"} {
+			if !strings.Contains(sst, ">"+header+"<") {
+				t.Errorf("%v: header %q masked", strategy, header)
+			}
+		}
+		if len(res.Elements) == 0 {
+			t.Errorf("%v: no element listed", strategy)
+		}
+		t.Logf("%v: %d elements, warnings %q", strategy, len(res.Elements), res.Warnings)
+	}
+}
+
+// A PDF's text is rewritten; in redaction mode, the placeholders become
+// blocks, which the PDF writes as #.
+func TestProcessPDF(t *testing.T) {
+	m := loadModel(t)
+	for _, strategy := range []anonymizer.Strategy{anonymizer.Redact, anonymizer.TagReplace} {
+		out := filepath.Join(t.TempDir(), "out.pdf")
+		res, err := process(context.Background(), m, walkers[".pdf"], "demo/compte-rendu.pdf", out, settings{bias: 5, strategy: strategy})
+		if err != nil {
+			t.Fatal(err)
+		}
+		w, err := walkers[".pdf"](out)
+		if err != nil {
+			t.Fatal(err)
+		}
+		text, err := walkText(w)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, leak := range []string{"Nadia Ferrand", "Julien Morel", "Claire Dubreuil"} {
+			if strings.Contains(text, leak) {
+				t.Errorf("%v: %q left in the output", strategy, leak)
+			}
+		}
+		marker := "######"
+		if strategy == anonymizer.TagReplace {
+			marker = "[PERSON_"
+		}
+		if !strings.Contains(text, marker) || strings.Contains(text, "⟦") {
+			t.Errorf("%v: %q missing from the output:\n%s", strategy, marker, text)
+		}
+		if len(res.Elements) == 0 {
+			t.Errorf("%v: no element listed", strategy)
+		}
+		t.Logf("%v: %d elements, warnings %q", strategy, len(res.Elements), res.Warnings)
+	}
+}
+
+// walkText returns the text of a walker's segments, one per line.
+func walkText(w docprocessor.Walker) (string, error) {
+	var b strings.Builder
+	err := w.Walk(func(seg docprocessor.Segment) error {
+		b.WriteString(seg.Text + "\n")
+		return nil
+	})
+	return b.String(), err
 }

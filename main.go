@@ -1,7 +1,7 @@
 //go:build !js
 
-// Command indecis-caviardage redacts the personal data of Word, ODT and
-// CSV documents in a browser page, and lists what it redacted. Everything
+// Command indecis-caviardage redacts the personal data of Word, ODT, PDF,
+// Excel and CSV documents in a browser page, and lists what it redacted. Everything
 // runs on this machine, on CPU: an indecis model finds the passages to
 // mask, direct and indirect identifiers and special categories of data
 // (github.com/bornholm/indecis-ner), and go-anon rewrites the document,
@@ -32,7 +32,7 @@ var web embed.FS
 
 // demo holds the fictitious documents the page offers to try.
 //
-//go:embed demo/compte-rendu.docx demo/compte-rendu.odt demo/clients.csv
+//go:embed demo/compte-rendu.docx demo/compte-rendu.odt demo/compte-rendu.pdf demo/clients.csv demo/clients.xlsx
 var demo embed.FS
 
 func main() {

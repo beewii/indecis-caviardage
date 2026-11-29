@@ -12,6 +12,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -71,7 +72,7 @@ func redactBytes(m *indecis.Model, name string, data js.Value, set settings, pro
 	ext := strings.ToLower(filepath.Ext(name))
 	open, ok := walkers[ext]
 	if !ok && !isCSV(ext) {
-		return nil, fmt.Errorf("format non pris en charge : Word (.docx), OpenDocument (.odt) ou CSV (.csv, .tsv)")
+		return nil, errors.New(errFormat)
 	}
 	if isCSV(ext) {
 		return redactCSVBytes(m, name, ext, data, set, progress)
