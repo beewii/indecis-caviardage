@@ -425,6 +425,11 @@ func TestProcessXLSXSheets(t *testing.T) {
 			{"DUPONT", "Jean", "jean.dupont@exemple.fr", "Lyon"},
 			{"MARTIN", "Sophie", "sophie.martin@exemple.fr", "Marseille"},
 		},
+		// A sheet of one row, between two others: read as data, not
+		// under the first sheet's headers.
+		[][]string{
+			{"Dossier suivi par Claire Dubreuil, Toulouse."},
+		},
 		[][]string{
 			{"Entretien avec Jean Dupont, à Lyon, le 3 mars."},
 			{"Rappeler Sophie Martin au sujet de son arrêt maladie."},
@@ -436,7 +441,7 @@ func TestProcessXLSXSheets(t *testing.T) {
 		t.Fatal(err)
 	}
 	sst := zipPart(t, out, "xl/sharedStrings.xml")
-	for _, leak := range []string{"DUPONT", "Jean", "jean.dupont@exemple.fr", "Lyon", "MARTIN", "Sophie", "Marseille", "Dupont", "Sophie Martin"} {
+	for _, leak := range []string{"DUPONT", "Jean", "jean.dupont@exemple.fr", "Lyon", "MARTIN", "Sophie", "Marseille", "Dupont", "Sophie Martin", "Dubreuil", "Toulouse"} {
 		if strings.Contains(sst, leak) {
 			t.Errorf("%q left in the output: %s", leak, sst)
 		}
@@ -445,6 +450,9 @@ func TestProcessXLSXSheets(t *testing.T) {
 		if !strings.Contains(sst, "<t>"+header+"</t>") {
 			t.Errorf("header %q masked: %s", header, sst)
 		}
+	}
+	if len(res.Elements) == 0 {
+		t.Error("no element listed")
 	}
 	t.Logf("%d elements, warnings %q\n%s", len(res.Elements), res.Warnings, sst)
 }

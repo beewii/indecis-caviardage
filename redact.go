@@ -115,7 +115,11 @@ func process(ctx context.Context, m *indecis.Model, open func(string) (docproces
 		res.Warnings = append(res.Warnings, fmt.Sprintf("La vérification a relevé %d passage(s) restés en clair, listés ci-dessous : intitulés sans risque, ou oublis à masquer à la main.", n))
 	}
 	if n := len(report.RegionLeaks); n > 0 {
-		res.Warnings = append(res.Warnings, fmt.Sprintf("%d passage(s) à vérifier dans du contenu que l'outil ne réécrit pas (%s) : intitulés sans risque, ou données à masquer à la main", n, regions(report.RegionLeaks)))
+		where := ""
+		if r := regions(report.RegionLeaks); r != "" {
+			where = " (" + r + ")"
+		}
+		res.Warnings = append(res.Warnings, fmt.Sprintf("%d passage(s) à vérifier dans du contenu que l'outil ne réécrit pas%s : intitulés sans risque, ou données à masquer à la main", n, where))
 	}
 	if set.strategy == anonymizer.Redact {
 		err := walker.Walk(func(seg docprocessor.Segment) error {
@@ -254,12 +258,15 @@ func readRows(ctx context.Context, rec *recognizer.Recognizer, rows rowWalker) (
 			return err
 		}
 		if sheet != current {
-			if pending != nil {
-				if err := add(pending); err != nil {
+			// The single row of the sheet left is data: labels, reset when
+			// that sheet began, are still nil, but say it here.
+			last := pending
+			current, rowsSeen, labels, pending = sheet, 0, nil, nil
+			if last != nil {
+				if err := add(last); err != nil {
 					return err
 				}
 			}
-			current, rowsSeen, labels, pending = sheet, 0, nil, nil
 		}
 		if strings.TrimSpace(strings.Join(cells, "")) == "" {
 			return nil
