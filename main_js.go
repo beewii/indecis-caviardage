@@ -23,6 +23,7 @@ import (
 
 	"github.com/bornholm/go-anon/pkg/anonymizer"
 	"github.com/bornholm/indecis"
+	"github.com/pdfcpu/pdfcpu/pkg/pdfcpu/model"
 )
 
 const modelDir = "/model"
@@ -32,6 +33,10 @@ func main() {
 	// Go's WebAssembly has a single thread: parts read at the same time
 	// would only hold more buffers.
 	csvParts = 1
+	// pdfcpu writes a config.yml on its first use and reads it back, but
+	// its parser for js does not read the hexadecimal permissions it
+	// writes there, and panics: its defaults in memory do the same.
+	model.ConfigPath = "disable"
 	start := time.Now()
 	m, err := indecis.Load(modelDir)
 	if err != nil {
