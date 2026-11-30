@@ -23,7 +23,7 @@ import (
 
 	"github.com/bornholm/go-anon/pkg/anonymizer"
 	"github.com/bornholm/indecis"
-	"github.com/pdfcpu/pdfcpu/pkg/pdfcpu/model"
+	"github.com/pdfcpu/pdfcpu/pkg/api"
 )
 
 const modelDir = "/model"
@@ -35,8 +35,10 @@ func main() {
 	csvParts = 1
 	// pdfcpu writes a config.yml on its first use and reads it back, but
 	// its parser for js does not read the hexadecimal permissions it
-	// writes there, and panics: its defaults in memory do the same.
-	model.ConfigPath = "disable"
+	// writes there, and panics. Its defaults in memory differ from that
+	// file only on keys go-anon does not use: permissions (no encryption),
+	// postProcessValidate (WriteIncr only) and the CRL and OCSP timeouts.
+	api.DisableConfigDir()
 	start := time.Now()
 	m, err := indecis.Load(modelDir)
 	if err != nil {
