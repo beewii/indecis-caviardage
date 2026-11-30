@@ -28,17 +28,19 @@ import (
 
 const modelDir = "/model"
 
+// pdfcpu writes a config.yml on its first use and reads it back, but its
+// parser for js does not read the hexadecimal permissions it writes there,
+// and panics. Its defaults in memory differ from that file only on keys
+// go-anon does not use: permissions (no encryption), postProcessValidate
+// (WriteIncr only) and the CRL and OCSP timeouts. In init, the tests of
+// the js build (main_js_test.go) run with it as the page does.
+func init() { api.DisableConfigDir() }
+
 func main() {
 	self := js.Global()
 	// Go's WebAssembly has a single thread: parts read at the same time
 	// would only hold more buffers.
 	csvParts = 1
-	// pdfcpu writes a config.yml on its first use and reads it back, but
-	// its parser for js does not read the hexadecimal permissions it
-	// writes there, and panics. Its defaults in memory differ from that
-	// file only on keys go-anon does not use: permissions (no encryption),
-	// postProcessValidate (WriteIncr only) and the CRL and OCSP timeouts.
-	api.DisableConfigDir()
 	start := time.Now()
 	m, err := indecis.Load(modelDir)
 	if err != nil {
