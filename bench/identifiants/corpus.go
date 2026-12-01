@@ -11,8 +11,8 @@ import (
 
 // The three groups of the corpus.
 const (
-	groupCovered   = "covered"   // go-anon has a regular expression for the type
-	groupUncovered = "uncovered" // an identifier with no expression of its own
+	groupCovered   = "covered"   // go-anon recognizes the type by its form
+	groupLabeled   = "labeled"   // go-anon recognizes the type by the label before it
 	groupLookalike = "lookalike" // not an identifier, but shaped like one
 )
 
@@ -247,7 +247,7 @@ var (
 func corpus() []kind {
 	nbsp, nnbsp := " ", " "
 	return []kind{
-		// Types with a regular expression in go-anon.
+		// Types go-anon recognizes by their form.
 		{name: "Courriel", group: groupCovered, types: []ner.EntityType{ner.TypeEMAIL}, label: "Courriel", phrase: "l'adresse", forms: []form{
 			{name: "prenom.nom@domaine", gen: func(r *rand.Rand) string { f, l, d := mailbox(r); return f + "." + l + "@" + d }},
 			{name: "avec chiffres, tiret, souligné", gen: func(r *rand.Rand) string {
@@ -355,19 +355,28 @@ func corpus() []kind {
 				return "xoxb-" + str(r, digits, 12) + "-" + str(r, digits, 13) + "-" + str(r, alnum, 24)
 			}},
 			{name: "clé Stripe (sk_live_)", gen: func(r *rand.Rand) string { return "sk_live_" + str(r, alnum, 24) }},
+			{name: "clé Google (AIza)", gen: func(r *rand.Rand) string { return "AIza" + str(r, b64url, 35) }},
+			{name: "jeton GitLab (glpat-)", gen: func(r *rand.Rand) string { return "glpat-" + str(r, b64url, 20) }},
 			{name: "jeton Bearer", gen: func(r *rand.Rand) string { return str(r, alnum, 40) }, contexts: ctxBearer},
 			{name: "mot de passe, NOM=valeur en début de ligne", gen: password, contexts: ctxEnv},
 			{name: "mot de passe, YAML, JSON, URL", gen: password, contexts: ctxNested},
 		}},
 
-		// Identifiers go-anon has no expression for: only the model can
-		// mask them.
-		{name: "Numéro de sécurité sociale (NIR)", group: groupUncovered, label: "N° de sécurité sociale", phrase: "le numéro de sécurité sociale", forms: []form{
+		{name: "Numéro de sécurité sociale (NIR)", group: groupCovered, types: []ner.EntityType{ner.TypeNIR}, label: "N° de sécurité sociale", phrase: "le numéro de sécurité sociale", forms: []form{
 			{name: "1 85 05 21 231 123 45", gen: func(r *rand.Rand) string { return group(nir(r), " ", 1, 2, 2, 2, 3, 3) }},
 			{name: "185052123112345", gen: nir},
 			{name: "1850521231123 45", gen: func(r *rand.Rand) string { return group(nir(r), " ", 13) }},
 		}},
-		{name: "Date de naissance", group: groupUncovered, label: "Né(e) le", phrase: "la date de naissance", forms: []form{
+		{name: "Plaque d'immatriculation", group: groupCovered, types: []ner.EntityType{ner.TypeLicensePlate}, label: "Immatriculation", phrase: "le véhicule immatriculé", forms: []form{
+			{name: "AB-123-CD", gen: func(r *rand.Rand) string {
+				const letters = "ABCDEFGHJKLMNPQRSTVWXYZ" // a plate has no I, O or U
+				return str(r, letters, 2) + "-" + str(r, digits, 3) + "-" + str(r, letters, 2)
+			}},
+		}},
+
+		// Identifiers go-anon recognizes by their label only: the value
+		// alone looks like any date or number.
+		{name: "Date de naissance", group: groupLabeled, types: []ner.EntityType{ner.TypeBirthDate}, label: "Né(e) le", phrase: "la date de naissance", forms: []form{
 			{name: "12/03/1980", gen: func(r *rand.Rand) string {
 				return fmt.Sprintf("%02d/%02d/%d", 1+r.Intn(28), 1+r.Intn(12), 1940+r.Intn(70))
 			}},
@@ -378,7 +387,7 @@ func corpus() []kind {
 				return fmt.Sprintf("%d-%02d-%02d", 1940+r.Intn(70), 1+r.Intn(12), 1+r.Intn(28))
 			}},
 		}},
-		{name: "Carte bancaire", group: groupUncovered, label: "Carte n°", phrase: "le numéro de carte", forms: []form{
+		{name: "Carte bancaire", group: groupCovered, types: []ner.EntityType{ner.TypeCARD}, label: "Carte n°", phrase: "le numéro de carte", forms: []form{
 			{name: "4970 1234 5678 9012", gen: func(r *rand.Rand) string {
 				b := pick(r, "4970", "5132", "4533") + str(r, digits, 11)
 				return by4(b+luhnDigit(b), " ")
@@ -388,31 +397,23 @@ func corpus() []kind {
 				return b + luhnDigit(b)
 			}},
 		}},
-		{name: "Identifiant de santé", group: groupUncovered, label: "Identifiant", phrase: "l'identifiant", forms: []form{
+		{name: "Identifiant de santé", group: groupLabeled, types: []ner.EntityType{ner.TypeHealthID}, label: "Identifiant", phrase: "l'identifiant", forms: []form{
 			{name: "RPPS, 11 chiffres", label: "RPPS", phrase: "le numéro RPPS", gen: func(r *rand.Rand) string { return "10" + str(r, digits, 9) }},
 			{name: "FINESS, 9 chiffres", label: "FINESS", phrase: "le numéro FINESS", gen: func(r *rand.Rand) string { return fmt.Sprintf("%02d0%s", 1+r.Intn(95), str(r, digits, 6)) }},
 			{name: "numéro de patient (IPP), 10 chiffres", label: "IPP", phrase: "l'IPP", gen: func(r *rand.Rand) string { return str(r, "123456789", 1) + str(r, digits, 9) }},
 		}},
-		{name: "Numéro de TVA", group: groupUncovered, label: "TVA", phrase: "le numéro de TVA", forms: []form{
+		{name: "Numéro de TVA", group: groupCovered, types: []ner.EntityType{ner.TypeVAT}, label: "TVA", phrase: "le numéro de TVA", forms: []form{
 			{name: "FR12123456789", gen: func(r *rand.Rand) string { s := siren(r); return fmt.Sprintf("FR%02d%s", (12+3*mod97(s))%97, s) }},
 			{name: "FR 12 123456789", gen: func(r *rand.Rand) string { s := siren(r); return fmt.Sprintf("FR %02d %s", (12+3*mod97(s))%97, s) }},
 		}},
-		{name: "Pièce et dossier", group: groupUncovered, label: "N°", phrase: "le numéro", forms: []form{
+		{name: "Pièce et dossier", group: groupLabeled, types: []ner.EntityType{ner.TypeIDDocument, ner.TypeCaseNumber}, label: "N°", phrase: "le numéro", forms: []form{
 			{name: "passeport, 12AB34567", label: "Passeport n°", phrase: "le passeport n°", gen: func(r *rand.Rand) string { return str(r, digits, 2) + str(r, upper, 2) + str(r, digits, 5) }},
-			{name: "plaque, AB-123-CD", label: "Immatriculation", phrase: "le véhicule immatriculé", gen: func(r *rand.Rand) string {
-				const letters = "ABCDEFGHJKLMNPQRSTVWXYZ" // a plate has no I, O or U
-				return str(r, letters, 2) + "-" + str(r, digits, 3) + "-" + str(r, letters, 2)
-			}},
 			{name: "rôle du tribunal, RG 23/01234", gen: func(r *rand.Rand) string { return fmt.Sprintf("%02d/%05d", 18+r.Intn(9), r.Intn(100000)) },
 				contexts: []line{
 					{"champ de formulaire", "N° RG : {v}"},
 					{"dans une phrase", "L'affaire inscrite sous le n° RG {v} est renvoyée à l'audience de mars."},
 					{"entre parenthèses", "Le jugement du tribunal judiciaire (RG {v}) a été signifié."},
 				}},
-		}},
-		{name: "Secret sans expression", group: groupUncovered, label: "Clé", phrase: "la clé", forms: []form{
-			{name: "clé Google (AIza)", gen: func(r *rand.Rand) string { return "AIza" + str(r, b64url, 35) }},
-			{name: "jeton GitLab (glpat-)", gen: func(r *rand.Rand) string { return "glpat-" + str(r, b64url, 20) }},
 		}},
 
 		// Not identifiers: a mask here is a mask too many.

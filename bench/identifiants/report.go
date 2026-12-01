@@ -85,9 +85,7 @@ func report(w io.Writer, kinds []kind, samples []*sample, biases []float64, seed
 		get(byKind, s.kind.name).add(s)
 		get(byForm, s.kind.name+"\x00"+s.form).add(s)
 		get(groups, s.kind.group).add(s)
-		if s.kind.group == groupCovered {
-			get(byCtx, s.ctx).add(s)
-		}
+		get(byCtx, s.kind.group+"\x00"+s.ctx).add(s)
 	}
 
 	p := func(format string, args ...any) { fmt.Fprintf(w, format+"\n", args...) }
@@ -112,7 +110,7 @@ func report(w io.Writer, kinds []kind, samples []*sample, biases []float64, seed
 	p("")
 	p("Chaque valeur est lue deux fois.")
 	p("")
-	p("- **Expressions seules** : les expressions régulières et les clés de contrôle de go-anon, sans modèle. C'est ce qui protège ces identifiants quand le moteur de détection est le CRF, le réglage par défaut du plugin de Xolo.")
+	p("- **Expressions seules** : les expressions régulières et les clés de contrôle de go-anon, sans modèle. C'est ce qui protège ces identifiants quand le moteur de détection est le CRF, le réglage par défaut du plugin de Xolo, pour autant qu'il emploie cette version de go-anon.")
 	if len(biases) > 0 {
 		p("- **Avec le modèle** : le modèle de masquage puis les mêmes expressions, comme les applique indecis-caviardage et le moteur `indecis` de Xolo. Les lignes sont mêlées en documents de %d lignes, que le modèle lit d'un bloc.", lines)
 	}
@@ -164,50 +162,41 @@ func report(w io.Writer, kinds []kind, samples []*sample, biases []float64, seed
 	p("« En partie » compte les valeurs dont les expressions masquent un morceau et laissent le reste lisible.")
 	p("")
 
-	p("### Par ligne d'écriture")
-	p("")
-	p("| Ligne | Valeurs | Expressions seules |%s", modelHead)
-	p("| --- | ---: | ---: |%s", modelRule)
-	var names []string
-	for name := range byCtx {
-		names = append(names, name)
-	}
-	sort.Slice(names, func(i, j int) bool {
-		a, b := byCtx[names[i]], byCtx[names[j]]
-		if a.n != b.n {
-			return a.n > b.n
-		}
-		return names[i] < names[j]
-	})
 	// Only the lines every form is written in: one of a single form's
 	// would compare that form, not the line.
-	common := map[string]bool{}
-	for _, c := range contexts {
-		common[c.name] = true
-	}
-	for _, name := range names {
-		if t := byCtx[name]; common[name] {
-			p("| %s | %d | %s |%s", name, t.n, pct(t.regex[full], t.n), modelCells(t))
+	perLine := func(group string) {
+		p("| Ligne | Valeurs | Expressions seules |%s", modelHead)
+		p("| --- | ---: | ---: |%s", modelRule)
+		for _, c := range contexts {
+			if t := byCtx[group+"\x00"+c.name]; t != nil {
+				p("| %s | %d | %s |%s", c.name, t.n, pct(t.regex[full], t.n), modelCells(t))
+			}
 		}
+		p("")
 	}
-	p("")
+	missed := func(group string) {
+		for _, k := range kinds {
+			if k.group != group {
+				continue
+			}
+			for _, f := range k.forms {
+				t := byForm[k.name+"\x00"+f.name]
+				if len(t.missed) > 0 {
+					p("- %s, %s (%d sur %d) : %s", k.name, f.name, len(t.missed), t.n, example(t.missed[0]))
+				}
+			}
+		}
+		p("")
+	}
 
+	p("### Par ligne d'écriture")
+	p("")
+	perLine(groupCovered)
 	p("### Ce que les expressions laissent lisible")
 	p("")
 	p("Un exemple par forme que les expressions ne masquent pas toujours en entier.")
 	p("")
-	for _, k := range kinds {
-		if k.group != groupCovered {
-			continue
-		}
-		for _, f := range k.forms {
-			t := byForm[k.name+"\x00"+f.name]
-			if len(t.missed) > 0 {
-				p("- %s, %s (%d sur %d) : %s", k.name, f.name, len(t.missed), t.n, example(t.missed[0]))
-			}
-		}
-	}
-	p("")
+	missed(groupCovered)
 
 	if len(biases) > 0 {
 		last := biases[len(biases)-1]
@@ -229,22 +218,28 @@ func report(w io.Writer, kinds []kind, samples []*sample, biases []float64, seed
 		p("")
 	}
 
-	p("## Identifiants sans expression dédiée")
+	p("## Identifiants reconnus à leur libellé")
 	p("")
-	p("go-anon n'a pas d'expression pour ces identifiants. Sans modèle, ils restent lisibles, sauf rencontre avec l'expression d'un autre type.")
+	p("Une date de naissance, un numéro RPPS ou un numéro de passeport ont la forme de n'importe quelle date ou de n'importe quel numéro. go-anon ne les reconnaît qu'annoncés par leur libellé (« né le », « RPPS », « Passeport n° »). Sans libellé sur la ligne, ils restent au modèle.")
 	p("")
 	p("| Type | Forme | Valeurs | Expressions seules | En partie |%s", modelHead)
 	p("| --- | --- | ---: | ---: | ---: |%s", modelRule)
-	forms(groupUncovered)
-	t = groups[groupUncovered]
+	forms(groupLabeled)
+	t = groups[groupLabeled]
 	p("| **Ensemble** | | %d | %s | %s |%s", t.n, pct(t.regex[full], t.n), pct(t.regex[partial], t.n), modelCells(t))
 	p("")
+	p("### Par ligne d'écriture")
+	p("")
+	perLine(groupLabeled)
+	p("### Ce que les expressions laissent lisible")
+	p("")
+	missed(groupLabeled)
 	if len(biases) > 0 {
 		last := biases[len(biases)-1]
 		p("Un exemple par forme que le modèle laisse lisible, en entier ou en partie, à prudence %g.", last)
 		p("")
 		for _, k := range kinds {
-			if k.group != groupUncovered {
+			if k.group != groupLabeled {
 				continue
 			}
 			for _, f := range k.forms {
