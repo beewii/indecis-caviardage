@@ -12,6 +12,7 @@
 package main
 
 import (
+	"bufio"
 	"context"
 	"flag"
 	"fmt"
@@ -61,6 +62,9 @@ func main() {
 	lines := flag.Int("lines", 30, "lines per document read by the model")
 	biasList := flag.String("bias", "3,5", "decoding biases of the model, separated by commas")
 	flag.Parse()
+	if *per < 1 || *lines < 1 {
+		fail(fmt.Errorf("-n and -lines must be at least 1, got %d and %d", *per, *lines))
+	}
 
 	var biases []float64
 	for _, b := range strings.Split(*biasList, ",") {
@@ -118,16 +122,26 @@ func main() {
 		}
 	}
 
-	w := os.Stdout
+	// A report cut short by a failed write must not pass for a whole one:
+	// it is committed.
+	file := os.Stdout
 	if *out != "" {
 		f, err := os.Create(*out)
 		if err != nil {
 			fail(err)
 		}
-		defer f.Close()
-		w = f
+		file = f
 	}
+	w := bufio.NewWriter(file)
 	report(w, kinds, samples, biases, *seed, *per, *lines, *modelDir)
+	if err := w.Flush(); err != nil {
+		fail(err)
+	}
+	if *out != "" {
+		if err := file.Close(); err != nil {
+			fail(err)
+		}
+	}
 }
 
 func fail(err error) {

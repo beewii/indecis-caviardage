@@ -179,8 +179,14 @@ func report(w io.Writer, kinds []kind, samples []*sample, biases []float64, seed
 		}
 		return names[i] < names[j]
 	})
+	// Only the lines every form is written in: one of a single form's
+	// would compare that form, not the line.
+	common := map[string]bool{}
+	for _, c := range contexts {
+		common[c.name] = true
+	}
 	for _, name := range names {
-		if t := byCtx[name]; t.n >= 100 {
+		if t := byCtx[name]; common[name] {
 			p("| %s | %d | %s |%s", name, t.n, pct(t.regex[full], t.n), modelCells(t))
 		}
 	}

@@ -22,3 +22,6 @@ jobs:
       # go_js_wasm_exec runs the tests with Node, already on the runner.
       - run: node --version
       - run: make test-wasm
+      # The benchmark needs the model to run, not to compile: nothing else
+      # builds it.
+      - run: go vet ./bench/...
