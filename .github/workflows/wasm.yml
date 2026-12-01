@@ -1,6 +1,7 @@
 # Tests the browser build (make test-wasm) on each pull request: Pages
 # builds it only once merged, and the libraries take other paths under
-# GOOS=js than on the server. Needs no model.
+# GOOS=js than on the server. Also compiles the benchmark of
+# bench/identifiants. Needs no model.
 name: WebAssembly
 
 on:
@@ -22,3 +23,14 @@ jobs:
       # go_js_wasm_exec runs the tests with Node, already on the runner.
       - run: node --version
       - run: make test-wasm
+
+  # The benchmark needs the model to run, not to compile: nothing else
+  # builds it.
+  bench:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: go.mod
+      - run: go vet ./bench/...

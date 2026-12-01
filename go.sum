@@ -1,5 +1,5 @@
-github.com/bornholm/go-anon v0.6.0 h1:Ds0fw36JvpzxjHp9sKx43HBo3a9QTxuv9jF1yxZddhE=
-github.com/bornholm/go-anon v0.6.0/go.mod h1:2qUA7qls8CcO/j0pBJEw8rsdtgE1w1GAhHcNGAMP/+Q=
+github.com/bornholm/go-anon v0.7.1 h1:9BawrQAcvZxAMkEnZWKz9WOGLmGbcKh8F5NxV+q4Edw=
+github.com/bornholm/go-anon v0.7.1/go.mod h1:2qUA7qls8CcO/j0pBJEw8rsdtgE1w1GAhHcNGAMP/+Q=
 github.com/bornholm/indecis v0.11.0 h1:L6HJf3xjztVVerskLNv22YRqNA7CUNx/d2ItjcXhTAo=
 github.com/bornholm/indecis v0.11.0/go.mod h1:nNkoX8XEWjrabPBAQQBdwkaZBPcaFSjYQWMD4FMTf/I=
 github.com/bornholm/indecis-ner v0.4.0 h1:LtoSJxMRGnvWAx5syKk1uox8OYBjB/McBNqODfjxcVo=
