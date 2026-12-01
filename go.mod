@@ -3,7 +3,7 @@ module github.com/beewii/indecis-caviardage
 go 1.27
 
 require (
-	github.com/bornholm/go-anon v0.7.0
+	github.com/bornholm/go-anon v0.7.1
 	github.com/bornholm/indecis v0.11.0
 	github.com/bornholm/indecis-ner v0.4.0
 	github.com/pdfcpu/pdfcpu v0.12.1
