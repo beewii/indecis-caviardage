@@ -5,6 +5,7 @@
 #   make test-wasm  teste la version navigateur sous Node, avec et sans SIMD
 #   make serve   produit dist/ et le sert sur http://127.0.0.1:8073
 #   make video   enregistre la vidéo de démonstration (serveur démarré)
+#   make bench-identifiants  mesure le masquage des identifiants structurés (docs/bench-identifiants.md)
 
 GOEXPERIMENT ?= simd
 export GOEXPERIMENT
@@ -13,7 +14,7 @@ MODEL ?= ../indecis-ner/runs/work-fam-p576
 MODEL_FILES = config.json indecis.json tokenizer.json model.safetensors
 DIST ?= dist
 
-.PHONY: build run wasm test-wasm serve video clean
+.PHONY: build run wasm test-wasm serve video bench-identifiants clean
 
 build:
 	CGO_ENABLED=0 go build -o bin/indecis-caviardage .
@@ -61,6 +62,11 @@ video:
 	rm -rf raw demo.webm && node record.js; kill $$(cat .http.pid); rm -f .http.pid
 	cd video && ffmpeg -y -loglevel error -i demo.webm -vf "subtitles=captions.srt:force_style='FontName=DejaVu Sans,FontSize=15,PrimaryColour=&H00FFFFFF,OutlineColour=&H90000000,BackColour=&H90000000,BorderStyle=3,Outline=6,Shadow=0,MarginV=18,Alignment=2'" \
 		-c:v libx264 -preset slow -crf 22 -pix_fmt yuv420p -movflags +faststart demo-caviardage.mp4
+
+# Écrit des identifiants fictifs sous plusieurs formes et compte ceux que les
+# expressions régulières de go-anon masquent seules, puis avec le modèle.
+bench-identifiants:
+	go run ./bench/identifiants -model $(MODEL) -out docs/bench-identifiants.md
 
 clean:
 	rm -rf bin $(DIST)
